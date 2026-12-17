@@ -523,7 +523,6 @@ def build_parser():
         epilog="Run 'app_cli.py <command> -h' for the options of each command.",
     )
     sub = parser.add_subparsers(dest="command", metavar="<command>")
-    sub.required = True
 
     actions = ["show", "start", "stop", "restart"]
     action_help = ("show: print settings (default); start: create/restart the background service "
@@ -613,9 +612,30 @@ def needs_root(args):
     return False
 
 
+QUICK_HELP = """
+Common commands (run from this folder):
+  python3 app_cli.py status                          show everything (this screen)
+  python3 app_cli.py monitor -w                      live CPU / RAM / disk / temp / fan, Ctrl+C to quit
+  python3 app_cli.py kit 1                           set kit type: 1=FNK0108, 2=FNK0113
+  python3 app_cli.py fan --mode temp --low-temp 45 --high-temp 75
+  python3 app_cli.py fan --mode manual --duty 180    fan modes: temp / manual / default
+  python3 app_cli.py led --mode rainbow              led modes: rainbow gradual breathing blink
+  python3 app_cli.py led --mode static --color 255 0 0 -b 128      rotate following static code close
+  python3 app_cli.py oled --time-format 12
+  python3 app_cli.py start all                       start background tasks (also run at boot)
+  python3 app_cli.py stop all                        stop background tasks and remove from boot
+  python3 app_cli.py <command> -h                    all options of a command
+"""
+
+
 def main():
     parser = build_parser()
     args = parser.parse_args()
+    if args.command is None:
+        # No command: show the current state and how to use the tool
+        cmd_status(argparse.Namespace(fahrenheit=False))
+        print(QUICK_HELP)
+        return
     if getattr(args, "time", None):
         times = []
         for n, seconds in args.time:
