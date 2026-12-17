@@ -47,6 +47,8 @@ No desktop? `Code/app_cli.py` does everything the GUI does over SSH: it uses the
 cd Code
 python3 app_cli.py status                                   # settings, service states, live data
 python3 app_cli.py monitor --watch                          # CPU / RAM / disk / temp / fan PWM
+python3 app_cli.py dashboard                               # full-screen live monitor like the GUI, q to quit
+./tmux_dashboard.sh                                         # tmux session: dashboard + shell + service logs
 python3 app_cli.py kit 1                                    # 1 = FNK0108, 2 = FNK0113
 python3 app_cli.py led --mode static --color 255 0 0 -b 128
 python3 app_cli.py fan --mode temp --low-temp 45 --high-temp 75 --low-duty 60 --high-duty 220

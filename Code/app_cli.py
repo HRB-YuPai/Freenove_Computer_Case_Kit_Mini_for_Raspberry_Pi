@@ -296,7 +296,9 @@ def read_monitor():
     return {
         "cpu": info.get_raspberry_pi_cpu_usage(),
         "ram": memory[0] if isinstance(memory, list) else memory,
+        "ram_gb": memory[1:3] if isinstance(memory, list) else None,
         "disk": disk[0] if isinstance(disk, list) else disk,
+        "disk_gb": disk[1:3] if isinstance(disk, list) else None,
         "temp": info.get_raspberry_pi_cpu_temperature(),
         "fan_duty": duty,
         "fan_percent": (duty / 255 * 100) if duty >= 0 else None,
@@ -351,6 +353,211 @@ def cmd_monitor(args):
 def cmd_config(args):
     config = load_config()
     print(json.dumps(config.get_all_config(), indent=2, ensure_ascii=False))
+
+
+# ---------------------------------------------------------------------------
+# Dashboard: full-screen terminal monitor, the CLI version of the GUI Monitor tab
+# ---------------------------------------------------------------------------
+
+def _bar(value, maximum, width, fill, empty):
+    ratio = 0.0 if maximum <= 0 else max(0.0, min(1.0, value / maximum))
+    filled = int(round(ratio * width))
+    return fill * filled + empty * (width - filled)
+
+
+def _spark(history, maximum, chars):
+    out = []
+    for value in history:
+        ratio = 0.0 if maximum <= 0 else max(0.0, min(1.0, value / maximum))
+        out.append(chars[int(round(ratio * (len(chars) - 1)))])
+    return "".join(out)
+
+
+def _usage_style(percent):
+    return "ok" if percent < 60 else ("warn" if percent < 85 else "hot")
+
+
+def _temp_style(celsius):
+    return "ok" if celsius < 60 else ("warn" if celsius < 75 else "hot")
+
+
+def _service_segment(state, unicode_ok=True):
+    on, off = ("●", "○") if unicode_ok else ("*", "o")
+    if state == "not installed":
+        return (f"{off} not running", "dim")
+    if state == "active":
+        return (f"{on} running", "ok")
+    return (f"{on} {state}", "hot")
+
+
+def build_dashboard(data, config, services, history, width, fahrenheit=False,
+                    unicode_ok=True, oled_present=True, host=""):
+    """Return the dashboard as lines of (text, style) segments."""
+    fill, empty = ("█", "░") if unicode_ok else ("#", ".")
+    spark_chars = "▁▂▃▄▅▆▇█" if unicode_ok else "_.-=+*#@"
+    bar_width = max(10, min(40, width - 44))
+    spark_width = max(0, width - bar_width - 34)
+    lines = []
+
+    kit = KIT_NAMES.get(config.get_kit_type(), "kit type not set").split(":")[0]
+    lines.append([(f" Freenove {kit}  {host}  {time.strftime('%Y-%m-%d %H:%M:%S')}", "title"),
+                  ("   q quit  f °C/°F", "dim")])
+    lines.append([("─" * (width - 1) if unicode_ok else "-" * (width - 1), "dim")])
+
+    def metric(label, percent, scale, text, style, spark_key=None):
+        row = [(f" {label:<5}", "bold"), (_bar(percent, scale, bar_width, fill, empty), style),
+               (f" {text:<22}", "normal")]
+        if spark_key and spark_width > 4:
+            row.append((_spark(list(history[spark_key])[-spark_width:], scale, spark_chars), "dim"))
+        lines.append(row)
+
+    ram_text = f"{data['ram']:5.1f}%"
+    if data.get("ram_gb"):
+        ram_text += f"  {data['ram_gb'][0]:.1f}/{data['ram_gb'][1]:.1f} GB"
+    disk_text = f"{data['disk']:5.1f}%"
+    if data.get("disk_gb"):
+        disk_text += f"  {data['disk_gb'][0]:.0f}/{data['disk_gb'][1]:.0f} GB"
+    temp_value = data["temp"] * 9 / 5 + 32 if fahrenheit else data["temp"]
+    temp_text = f"{temp_value:5.1f}{'°F' if fahrenheit else '°C'}"
+    if data["fan_percent"] is None:
+        fan_text, fan_percent = "n/a", 0
+    else:
+        fan_text, fan_percent = f"{data['fan_percent']:5.1f}%  {data['fan_duty']}/255", data["fan_percent"]
+
+    metric("CPU", data["cpu"], 100, f"{data['cpu']:5.1f}%", _usage_style(data["cpu"]), "cpu")
+    metric("RAM", data["ram"], 100, ram_text, _usage_style(data["ram"]))
+    metric("Disk", data["disk"], 100, disk_text, _usage_style(data["disk"]))
+    # Same scale as the GUI: a full bar is 80°C
+    metric("Temp", data["temp"], 80, temp_text, _temp_style(data["temp"]), "temp")
+    metric("Fan", fan_percent, 100, fan_text, "info")
+    lines.append([("─" * (width - 1) if unicode_ok else "-" * (width - 1), "dim")])
+
+    led = config.get_section('LED')
+    led_mode = led.get('mode', 0)
+    led_name = LED_MODES[led_mode] if 0 <= led_mode < len(LED_MODES) else "?"
+    led_text = led_name
+    if led_name in LED_MODES_USING_COLOR:
+        led_text += f"  RGB {led.get('red_value', 0)},{led.get('green_value', 0)},{led.get('blue_value', 255)}"
+    led_text += f"  brightness {led.get('brightness', 255)}"
+
+    fan = config.get_section('Fan')
+    fan_mode = fan.get('mode', 2)
+    fan_name = FAN_MODES[fan_mode] if 0 <= fan_mode < len(FAN_MODES) else "?"
+    temp_cfg = fan.get('temp_mode_config', {})
+    if fan_name == "temp":
+        fan_cfg = (f"temp  {temp_cfg.get('fan_temp_threshold_low', 45)}-{temp_cfg.get('fan_temp_threshold_high', 80)}°C"
+                   f" -> duty {temp_cfg.get('fan_temp_mode_duty_low', 50)}-{temp_cfg.get('fan_temp_mode_duty_high', 200)}"
+                   f"  hyst {temp_cfg.get('fan_temp_threshold_hyst', 3)}")
+    elif fan_name == "manual":
+        fan_cfg = f"manual  duty {fan.get('manual_mode_duty', 255)}/255"
+    else:
+        fan_cfg = "default  (firmware control)"
+
+    oled = config.get_section('OLED')
+    shown = [f"{i}:{oled.get(f'screen{i}', {}).get('display_time', 3.0):g}s" for i in (1, 2, 3)
+             if oled.get(f'screen{i}', {}).get('is_run_on_oled', True)]
+    oled_cfg = ("screens " + " ".join(shown)) if shown else "all screens off"
+    if not oled_present:
+        oled_cfg += "  (OLED not detected)"
+
+    text_width = max(20, width - 6 - 16)
+    for label, text, target in (("LED", led_text, "led"), ("Fan", fan_cfg, "fan"), ("OLED", oled_cfg, "oled")):
+        lines.append([(f" {label:<5}", "bold"), (f"{text[:text_width - 1]:<{text_width}}", "normal"),
+                      _service_segment(services.get(target, "unknown"), unicode_ok)])
+
+    lines.append([])
+    lines.append([(" Change settings from a shell:  python3 app_cli.py led --mode static --color 255 0 0", "dim")])
+    lines.append([("                                python3 app_cli.py fan --mode manual --duty 180", "dim")])
+    return lines
+
+
+def read_service_states():
+    return {target: (systemctl_state(SERVICES[target][1], "is-active")
+                     if service_installed(target) else "not installed")
+            for target in SERVICES}
+
+
+def cmd_dashboard(args):
+    import collections
+    import locale
+    import socket
+    try:
+        import curses
+    except ImportError:
+        fail("the curses module is not available, use 'monitor -w' instead")
+
+    locale.setlocale(locale.LC_ALL, "")
+    unicode_ok = not args.ascii and "utf" in (locale.getpreferredencoding(False) or "").lower()
+    host = socket.gethostname()
+    oled_present = oled_detected()
+    history = {"cpu": collections.deque(maxlen=200), "temp": collections.deque(maxlen=200)}
+    read_monitor()  # prime psutil's CPU counter, the first reading is always 0
+
+    def run(screen):
+        try:
+            curses.curs_set(0)
+        except curses.error:
+            pass
+        styles = {"normal": curses.A_NORMAL, "bold": curses.A_BOLD, "dim": curses.A_DIM,
+                  "title": curses.A_BOLD | curses.A_REVERSE}
+        if curses.has_colors():
+            curses.start_color()
+            try:
+                curses.use_default_colors()
+                background = -1
+            except curses.error:
+                background = curses.COLOR_BLACK
+            for number, (name, color) in enumerate((("ok", curses.COLOR_GREEN), ("warn", curses.COLOR_YELLOW),
+                                                    ("hot", curses.COLOR_RED), ("info", curses.COLOR_CYAN)), 1):
+                curses.init_pair(number, color, background)
+                styles[name] = curses.color_pair(number) | curses.A_BOLD
+        for name in ("ok", "warn", "hot", "info"):
+            styles.setdefault(name, curses.A_BOLD)
+
+        screen.timeout(100)
+        fahrenheit = args.fahrenheit
+        services, last_services = {}, 0.0
+        last_data, data, config = 0.0, None, None
+        while True:
+            now = time.time()
+            if data is None or now - last_data >= args.interval:
+                data = read_monitor()
+                history["cpu"].append(data["cpu"])
+                history["temp"].append(data["temp"])
+                config = ConfigManager(CONFIG_FILE, interactive=False)
+                last_data = now
+            if now - last_services >= 5:
+                services = read_service_states()
+                last_services = now
+
+            height, width = screen.getmaxyx()
+            screen.erase()
+            lines = build_dashboard(data, config, services, history, width, fahrenheit,
+                                    unicode_ok, oled_present, host)
+            for y, segments in enumerate(lines[:max(0, height - 1)]):
+                x = 0
+                for text, style in segments:
+                    if x >= width - 1:
+                        break
+                    text = text[:width - 1 - x]
+                    try:
+                        screen.addstr(y, x, text, styles.get(style, curses.A_NORMAL))
+                    except curses.error:
+                        pass
+                    x += len(text)
+            screen.refresh()
+
+            key = screen.getch()
+            if key in (ord("q"), ord("Q"), 27):
+                return
+            if key in (ord("f"), ord("F")):
+                fahrenheit = not fahrenheit
+                data = None
+
+    try:
+        curses.wrapper(run)
+    except KeyboardInterrupt:
+        pass
 
 
 def cmd_kit(args):
@@ -539,6 +746,15 @@ def build_parser():
     p.add_argument("--json", action="store_true", help="print one sample as JSON")
     p.set_defaults(func=cmd_monitor)
 
+    p = sub.add_parser("dashboard", help="full-screen live monitor (like the GUI Monitor tab), q to quit")
+    p.add_argument("-i", "--interval", type=float, default=1.0, help="seconds between updates (default 1)")
+    p.add_argument("-F", "--fahrenheit", action="store_true", help="start with temperature in °F (key f toggles)")
+    p.add_argument("--ascii", action="store_true", help="draw with ASCII only (for terminals without UTF-8)")
+    p.set_defaults(func=cmd_dashboard)
+
+    p = sub.add_parser("help", help="show the most common commands")
+    p.set_defaults(func=lambda args: print(QUICK_HELP))
+
     p = sub.add_parser("led", help="LED strip settings and service",
                        description="Modes: " + ", ".join(f"{i}={m}" for i, m in enumerate(LED_MODES)) +
                                    ". Color is used by: " + ", ".join(sorted(LED_MODES_USING_COLOR)) + ".")
@@ -614,8 +830,10 @@ def needs_root(args):
 
 QUICK_HELP = """
 Common commands (run from this folder):
-  python3 app_cli.py status                          show everything (this screen)
-  python3 app_cli.py monitor -w                      live CPU / RAM / disk / temp / fan, Ctrl+C to quit
+  python3 app_cli.py status                          show everything
+  python3 app_cli.py dashboard                       full-screen live monitor, q to quit
+  ./tmux_dashboard.sh                                tmux: dashboard + shell + service logs
+  python3 app_cli.py monitor -w                      live CPU / RAM / disk / temp / fan, one line each
   python3 app_cli.py kit 1                           set kit type: 1=FNK0108, 2=FNK0113
   python3 app_cli.py fan --mode temp --low-temp 45 --high-temp 75
   python3 app_cli.py fan --mode manual --duty 180    fan modes: temp / manual / default
