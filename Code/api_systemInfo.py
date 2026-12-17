@@ -11,7 +11,7 @@ class SystemInformation:
     def scan_oled_i2c_address_is_exists(self):
         """Check if an OLED I2C address exists using i2cdetect command via os.popen"""
         try:
-            with os.popen('i2cdetect -y 1') as f:
+            with os.popen('i2cdetect -y 1 2>/dev/null') as f:
                 output = f.read()
             clean_output = output.replace(' ', '').replace('-', '').replace('\n', '').lower()
             return '3c' in clean_output or '3d' in clean_output
