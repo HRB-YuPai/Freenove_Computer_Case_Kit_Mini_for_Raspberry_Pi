@@ -6,15 +6,19 @@ import threading
 import time
 
 class ConfigManager:
-    def __init__(self, config_file='app_config.json'):
+    def __init__(self, config_file='app_config.json', interactive=True):
         """
         Initialize configuration manager
+
+        Args:
+            config_file (str): Path to the JSON configuration file
+            interactive (bool): Ask for the kit type on stdin when it is not set yet
         """
         self.config_file = config_file
         self.config_data = {}
-        self.lock = threading.Lock() 
+        self.lock = threading.Lock()
         self.load_config()
-        if self.get_kit_type() is None:
+        if interactive and self.get_kit_type() is None:
             self.query_kit_type()
 
     def load_config(self):
@@ -177,8 +181,8 @@ class ConfigManager:
                     break
                 else:
                     print("Invalid input. Please enter 1 or 2.")
-            except KeyboardInterrupt:
-                print("\nOperation cancelled by user.")
+            except (KeyboardInterrupt, EOFError):
+                print("\nOperation cancelled (no input available).")
                 return None
         
         print(f"You selected: {kit_name}")

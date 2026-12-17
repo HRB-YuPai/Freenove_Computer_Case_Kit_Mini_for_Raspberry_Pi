@@ -37,6 +37,25 @@ Here is one of our product displays to give you a more intuitive understanding o
 
 For details, please refer to the table below.
 
+## Headless use (command line)
+
+No desktop? `Code/app_cli.py` does everything the GUI does over SSH: it uses the same `app_config.json` and the same background services.
+
+```
+cd Code
+python3 app_cli.py status                                   # settings, service states, live data
+python3 app_cli.py monitor --watch                          # CPU / RAM / disk / temp / fan PWM
+python3 app_cli.py kit 1                                    # 1 = FNK0108, 2 = FNK0113
+python3 app_cli.py led --mode static --color 255 0 0 -b 128
+python3 app_cli.py fan --mode temp --low-temp 45 --high-temp 75 --low-duty 60 --high-duty 220
+python3 app_cli.py fan --mode manual --duty 180
+python3 app_cli.py oled --disable 1 --time 2 5 --time-format 12
+python3 app_cli.py start all                                # = "Start Task" buttons (also starts at boot)
+python3 app_cli.py stop led                                 # = "Stop Task" button
+```
+
+Commands that change settings or services re-run themselves with `sudo`. When a background task is already running, changing its settings restarts it so they apply at once (`--no-apply` only saves). See `python3 app_cli.py <command> -h` for all options.
+
 ## Product Model Overview
 
 
