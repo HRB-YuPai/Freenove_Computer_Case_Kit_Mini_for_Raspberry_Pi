@@ -1,5 +1,7 @@
 # Freenove_Computer_Case_Kit_Mini_for_Raspberry_Pi
 
+> **Unofficial fork.** This is a community-modified copy of [Freenove/Freenove_Computer_Case_Kit_Mini_for_Raspberry_Pi](https://github.com/Freenove/Freenove_Computer_Case_Kit_Mini_for_Raspberry_Pi), not affiliated with or endorsed by Freenove. It adds a headless command line tool (`Code/app_cli.py`, see [Headless use](#headless-use-command-line)). Original work © Freenove, released under CC BY-NC-SA 3.0; this fork is released under the same license.
+
 > A mini computer case kit suitable for Raspberry Pi 5.
 
 ## Introduction
