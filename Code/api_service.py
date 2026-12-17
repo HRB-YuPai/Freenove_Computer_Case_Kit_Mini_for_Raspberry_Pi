@@ -25,17 +25,26 @@ class ServiceGenerator:
         return self.current_directory
         
     def get_current_username_from_directory(self, directory):
-        """Extract username from directory path"""
+        """Pick the user the service runs as.
+
+        /home/<user>/... -> <user> (original behaviour). Anywhere else (e.g. /opt)
+        -> the user who invoked sudo, or the current user (root when logged in as root).
+        """
+        parts = directory.split('/')
+        if len(parts) > 2 and parts[1] == 'home' and parts[2]:
+            self.current_username = parts[2]
+            return self.current_username
         try:
-            parts = directory.split('/')
-            if len(parts) > 2 and parts[1] == 'home':
-                self.current_username = parts[2]
-                return self.current_username
+            import pwd
+            sudo_user = os.environ.get('SUDO_USER')
+            if sudo_user:
+                pwd.getpwnam(sudo_user)  # make sure the user exists
+                self.current_username = sudo_user
             else:
-                print("Error: Unable to extract username from directory path.")
-                sys.exit(1)
+                self.current_username = pwd.getpwuid(os.geteuid()).pw_name
+            return self.current_username
         except Exception as e:
-            print(f"Error extracting username from directory path: {e}")
+            print(f"Error: unable to determine the service user: {e}")
             sys.exit(1)
             
     def create_my_service(self):

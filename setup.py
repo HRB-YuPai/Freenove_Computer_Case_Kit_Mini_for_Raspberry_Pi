@@ -56,7 +56,8 @@ def detect_home() -> Path:
     try:
         return Path(os.path.expanduser(f"~{os.getlogin()}"))
     except Exception:
-        return Path("/home/pi")
+        # No login terminal (e.g. root over a non-interactive shell): use this process's home
+        return Path.home()
 
 
 def get_raspberry_pi_model() -> str:
